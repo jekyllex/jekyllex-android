@@ -1,114 +1,325 @@
-name: Build APK
-
+name: Build iOS 26 Ultra APK
 on:
+  push:
   workflow_dispatch:
-    inputs:
-      buildType:
-        type: choice
-        required: true
-        default: "debug"
-        description: "Build Type"
-        options:
-        - "debug"
-        - "staging"
-        - "release"
-        - "ghRelease"
-      release:
-        type: boolean
-        description: "Release built APKs"
-      tag:
-        type: string
-        description: "Tag for the release"
-
 jobs:
   build:
     runs-on: ubuntu-latest
-
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@v4
+      - uses: actions/setup-java@v4
         with:
-          submodules: true
-
-      - name: Setup environment
-        working-directory: ./app
-        env:
-          ENCODED_STRING: ${{ secrets.KEYSTORE }}
+          distribution: temurin
+          java-version: 17
+      - name: Write project files
         run: |
-          sudo apt-get update
-          sudo apt-get install -y autopoint
-          sudo mkdir -p /data /home/builder
-          sudo chown $USER:$USER /data /home/builder
-          echo $ENCODED_STRING | base64 --decode > keystore.jks
+          mkdir -p .
+          cat > settings.gradle.kts <<'SRC_EOF'
+          pluginManagement {
+              repositories { google(); mavenCentral(); gradlePluginPortal() }
+          }
+          dependencyResolutionManagement {
+              repositories { google(); mavenCentral() }
+          }
+          rootProject.name = "iOS26Ultra"
+          include(":launcher")
+          SRC_EOF
+          mkdir -p .
+          cat > build.gradle.kts <<'SRC_EOF'
+          plugins {
+              id("com.android.application") version "8.5.2" apply false
+              id("org.jetbrains.kotlin.android") version "1.9.24" apply false
+          }
+          SRC_EOF
+          mkdir -p .
+          cat > gradle.properties <<'SRC_EOF'
+          org.gradle.jvmargs=-Xmx2g
+          android.useAndroidX=false
+          SRC_EOF
+          mkdir -p launcher
+          cat > launcher/build.gradle.kts <<'SRC_EOF'
+          plugins {
+              id("com.android.application")
+              id("org.jetbrains.kotlin.android")
+          }
+          android {
+              namespace = "com.ios26ultra.launcher"
+              compileSdk = 34
+              defaultConfig {
+                  applicationId = "com.ios26ultra.launcher"
+                  minSdk = 26
+                  targetSdk = 34
+                  versionCode = 1
+                  versionName = "0.1"
+              }
+              compileOptions {
+                  sourceCompatibility = JavaVersion.VERSION_17
+                  targetCompatibility = JavaVersion.VERSION_17
+              }
+              kotlinOptions { jvmTarget = "17" }
+          }
+          SRC_EOF
+          mkdir -p launcher/src/main
+          cat > launcher/src/main/AndroidManifest.xml <<'SRC_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+              <uses-permission android:name="android.permission.QUERY_ALL_PACKAGES" />
+              <application
+                  android:label="iOS 26 Ultra"
+                  android:supportsRtl="true"
+                  android:theme="@style/AppTheme">
+                  <activity
+                      android:name=".MainActivity"
+                      android:exported="true"
+                      android:launchMode="singleTask"
+                      android:stateNotNeeded="true">
+                      <intent-filter>
+                          <action android:name="android.intent.action.MAIN" />
+                          <category android:name="android.intent.category.HOME" />
+                          <category android:name="android.intent.category.DEFAULT" />
+                          <category android:name="android.intent.category.LAUNCHER" />
+                      </intent-filter>
+                  </activity>
+              </application>
+          </manifest>
+          SRC_EOF
+          mkdir -p launcher/src/main/res/values
+          cat > launcher/src/main/res/values/themes.xml <<'SRC_EOF'
+          <?xml version="1.0" encoding="utf-8"?>
+          <resources>
+              <style name="AppTheme" parent="android:Theme.DeviceDefault.NoActionBar">
+                  <item name="android:windowShowWallpaper">true</item>
+                  <item name="android:windowIsTranslucent">true</item>
+                  <item name="android:windowBackground">@android:color/transparent</item>
+                  <item name="android:statusBarColor">@android:color/transparent</item>
+                  <item name="android:navigationBarColor">@android:color/transparent</item>
+              </style>
+          </resources>
+          SRC_EOF
+          mkdir -p launcher/src/main/java/com/ios26ultra/launcher
+          cat > launcher/src/main/java/com/ios26ultra/launcher/MainActivity.kt <<'SRC_EOF'
+          package com.ios26ultra.launcher
 
-      - name: Set up JDK
-        uses: actions/setup-java@v6
+          import android.app.Activity
+          import android.content.ComponentName
+          import android.content.Intent
+          import android.content.pm.PackageManager
+          import android.content.pm.ResolveInfo
+          import android.graphics.Color
+          import android.graphics.Outline
+          import android.graphics.Typeface
+          import android.graphics.drawable.ColorDrawable
+          import android.graphics.drawable.GradientDrawable
+          import android.os.Build
+          import android.os.Bundle
+          import android.text.TextUtils
+          import android.view.Gravity
+          import android.view.MotionEvent
+          import android.view.View
+          import android.view.ViewGroup
+          import android.view.ViewOutlineProvider
+          import android.view.animation.OvershootInterpolator
+          import android.widget.BaseAdapter
+          import android.widget.GridView
+          import android.widget.ImageView
+          import android.widget.LinearLayout
+          import android.widget.TextClock
+          import android.widget.TextView
+
+          class MainActivity : Activity() {
+
+              private val apps = ArrayList<ResolveInfo>()
+              private lateinit var grid: GridView
+              private lateinit var dock: LinearLayout
+
+              private fun dp(v: Int): Int = (v * resources.displayMetrics.density).toInt()
+
+              override fun onCreate(savedInstanceState: Bundle?) {
+                  super.onCreate(savedInstanceState)
+                  @Suppress("DEPRECATION")
+                  window.decorView.systemUiVisibility = View.SYSTEM_UI_FLAG_LAYOUT_STABLE or
+                      View.SYSTEM_UI_FLAG_LAYOUT_FULLSCREEN or
+                      View.SYSTEM_UI_FLAG_LAYOUT_HIDE_NAVIGATION
+                  if (Build.VERSION.SDK_INT >= 31) {
+                      window.setBackgroundBlurRadius(25)
+                  }
+
+                  val root = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      setBackgroundColor(0x33000000)
+                  }
+                  @Suppress("DEPRECATION")
+                  root.setOnApplyWindowInsetsListener { v, ins ->
+                      v.setPadding(0, ins.systemWindowInsetTop, 0, ins.systemWindowInsetBottom)
+                      ins
+                  }
+
+                  // Clock + date
+                  val clock = TextClock(this).apply {
+                      format12Hour = "h:mm"
+                      format24Hour = "H:mm"
+                      textSize = 64f
+                      setTextColor(Color.WHITE)
+                      typeface = Typeface.create("sans-serif-thin", Typeface.NORMAL)
+                      gravity = Gravity.CENTER
+                      setShadowLayer(12f, 0f, 2f, 0x44000000)
+                  }
+                  val date = TextClock(this).apply {
+                      format12Hour = "EEEE, d MMMM"
+                      format24Hour = "EEEE, d MMMM"
+                      textSize = 16f
+                      setTextColor(0xDDFFFFFF.toInt())
+                      typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                      gravity = Gravity.CENTER
+                  }
+                  root.addView(clock, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(24) })
+                  root.addView(date, LinearLayout.LayoutParams(-1, -2).apply { bottomMargin = dp(8) })
+
+                  // App grid
+                  grid = GridView(this).apply {
+                      numColumns = 4
+                      verticalSpacing = dp(6)
+                      stretchMode = GridView.STRETCH_COLUMN_WIDTH
+                      setSelector(ColorDrawable(Color.TRANSPARENT))
+                      setPadding(dp(12), dp(8), dp(12), dp(8))
+                      clipToPadding = false
+                      isVerticalScrollBarEnabled = false
+                      setOnItemClickListener { _, _, pos, _ -> launch(apps[pos], null) }
+                      setOnItemLongClickListener { _, _, _, _ ->
+                          startActivity(Intent.createChooser(Intent(Intent.ACTION_SET_WALLPAPER), "Wallpaper"))
+                          true
+                      }
+                  }
+                  root.addView(grid, LinearLayout.LayoutParams(-1, 0, 1f))
+
+                  // Glass dock
+                  dock = LinearLayout(this).apply {
+                      orientation = LinearLayout.HORIZONTAL
+                      gravity = Gravity.CENTER
+                      setPadding(dp(8), dp(8), dp(8), dp(8))
+                      background = GradientDrawable(
+                          GradientDrawable.Orientation.TOP_BOTTOM,
+                          intArrayOf(0x55FFFFFF, 0x22FFFFFF)
+                      ).apply {
+                          cornerRadius = dp(32).toFloat()
+                          setStroke(dp(1), 0x66FFFFFF)
+                      }
+                  }
+                  root.addView(dock, LinearLayout.LayoutParams(-1, -2).apply {
+                      setMargins(dp(16), dp(4), dp(16), dp(12))
+                  })
+
+                  setContentView(root)
+              }
+
+              override fun onResume() {
+                  super.onResume()
+                  refresh()
+              }
+
+              private fun refresh() {
+                  val pm = packageManager
+                  val main = Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                  apps.clear()
+                  apps.addAll(
+                      pm.queryIntentActivities(main, 0)
+                          .filter { it.activityInfo.packageName != packageName }
+                          .sortedBy { it.loadLabel(pm).toString().lowercase() }
+                  )
+                  grid.adapter = object : BaseAdapter() {
+                      override fun getCount() = apps.size
+                      override fun getItem(position: Int) = apps[position]
+                      override fun getItemId(position: Int) = position.toLong()
+                      override fun getView(position: Int, convertView: View?, parent: ViewGroup?): View =
+                          itemView(apps[position], true)
+                  }
+
+                  dock.removeAllViews()
+                  val dockIntents = listOf(
+                      Intent(Intent.ACTION_DIAL),
+                      Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_MESSAGING),
+                      Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_APP_BROWSER),
+                      Intent("android.media.action.IMAGE_CAPTURE")
+                  )
+                  for (base in dockIntents) {
+                      val ri = pm.queryIntentActivities(base, PackageManager.MATCH_DEFAULT_ONLY).firstOrNull()
+                          ?: continue
+                      val v = itemView(ri, false)
+                      v.setOnClickListener { launch(ri, base) }
+                      dock.addView(v, LinearLayout.LayoutParams(0, -2, 1f))
+                  }
+              }
+
+              private fun launch(ri: ResolveInfo, base: Intent?) {
+                  val comp = ComponentName(ri.activityInfo.packageName, ri.activityInfo.name)
+                  val i = if (base != null) Intent(base) else
+                      Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER)
+                  i.component = comp
+                  i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
+                  try { startActivity(i) } catch (e: Exception) { }
+              }
+
+              private fun itemView(ri: ResolveInfo, showLabel: Boolean): View {
+                  val size = dp(60)
+                  val radius = size * 0.225f
+                  val col = LinearLayout(this).apply {
+                      orientation = LinearLayout.VERTICAL
+                      gravity = Gravity.CENTER_HORIZONTAL
+                      setPadding(0, dp(6), 0, dp(6))
+                  }
+                  val img = ImageView(this).apply {
+                      setImageDrawable(ri.loadIcon(packageManager))
+                      outlineProvider = object : ViewOutlineProvider() {
+                          override fun getOutline(view: View, outline: Outline) {
+                              outline.setRoundRect(0, 0, view.width, view.height, radius)
+                          }
+                      }
+                      clipToOutline = true
+                      foreground = GradientDrawable(
+                          GradientDrawable.Orientation.TOP_BOTTOM,
+                          intArrayOf(0x33FFFFFF, 0x00FFFFFF)
+                      ).apply {
+                          cornerRadius = radius
+                          setStroke(dp(1), 0x66FFFFFF)
+                      }
+                  }
+                  col.addView(img, LinearLayout.LayoutParams(size, size))
+                  if (showLabel) {
+                      val label = TextView(this).apply {
+                          text = ri.loadLabel(packageManager)
+                          textSize = 11f
+                          setTextColor(Color.WHITE)
+                          typeface = Typeface.create("sans-serif-medium", Typeface.NORMAL)
+                          maxLines = 1
+                          ellipsize = TextUtils.TruncateAt.END
+                          gravity = Gravity.CENTER
+                          setShadowLayer(4f, 0f, 1f, 0x66000000)
+                      }
+                      col.addView(label, LinearLayout.LayoutParams(-1, -2).apply { topMargin = dp(4) })
+                  }
+                  col.setOnTouchListener { v, e ->
+                      when (e.action) {
+                          MotionEvent.ACTION_DOWN ->
+                              v.animate().scaleX(0.9f).scaleY(0.9f).setDuration(120).start()
+                          MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL ->
+                              v.animate().scaleX(1f).scaleY(1f).setDuration(280)
+                                  .setInterpolator(OvershootInterpolator(3f)).start()
+                      }
+                      false
+                  }
+                  return col
+              }
+
+              @Deprecated("Home screen ignores back")
+              override fun onBackPressed() { }
+          }
+          SRC_EOF
+      - uses: gradle/actions/setup-gradle@v4
         with:
-          cache: "gradle"
-          java-version: "17"
-          distribution: "temurin"
-
-      - name: Make gradlew executable
-        run: chmod +x ./gradlew
-
-      - name: Build APK
-        env:
-          BUILD_TYPE: ${{ github.event.inputs.buildType }}
-          KEYSTORE_ALIAS: ${{ secrets.KEYSTORE_ALIAS }}
-          KEYSTORE_PASSWORD: ${{ secrets.KEYSTORE_PASSWORD }}
-        run: |
-          if [ "$BUILD_TYPE" = "release" ]; then
-            ./gradlew assembleRelease
-            mv app/build/outputs/apk/release/*.apk .
-          elif [ "$BUILD_TYPE" = "ghRelease" ]; then
-            ./gradlew assembleGithubRelease
-            mv app/build/outputs/apk/githubRelease/*.apk .
-          elif [ "$BUILD_TYPE" = "staging" ]; then
-            ./gradlew assembleDebug -PtargetABI=arm64-v8a
-            mv app/build/outputs/apk/debug/*.apk .
-          elif [ "$BUILD_TYPE" = "debug" ]; then
-            ./gradlew assembleDebug
-            mv app/build/outputs/apk/debug/*.apk .
-          fi
-
-      - name: Upload APK artifact
-        uses: actions/upload-artifact@v7
+          gradle-version: 8.9
+      - name: Build
+        run: gradle :launcher:assembleDebug --stacktrace
+      - uses: actions/upload-artifact@v4
         with:
-          name: Build output
-          path: ./*.apk
-
-  release:
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    if: github.event.inputs.buildType == 'ghRelease' && github.event.inputs.release == 'true' && startsWith(github.event.inputs.tag, 'v')
-
-    steps:
-      - name: Clone repository
-        uses: actions/checkout@v7
-        with:
-          fetch-depth: 0
-
-      - name: Fetch APKs
-        uses: actions/download-artifact@v8
-        with:
-          path: ./
-          merge-multiple: true
-
-      - name: Create new tag
-        env:
-          TAG: ${{ github.event.inputs.tag }}
-        run: |
-          git fetch --tags
-          if ! git rev-parse "refs/tags/$TAG" >/dev/null 2>&1; then
-            git tag "$TAG"
-          fi
-          git push origin "refs/tags/$TAG"
-
-      - name: Create release
-        uses: softprops/action-gh-release@v3
-        with:
-          draft: true
-          tag_name: ${{ github.event.inputs.tag }}
-          files: "*.apk"
-          generate_release_notes: true
+          name: iOS26Ultra-launcher-apk
+          path: launcher/build/outputs/apk/debug/*.apk
